@@ -133,7 +133,12 @@ export default function App() {
   const mediaStreamRef = useRef(null);
   const audioChunksRef = useRef([]);
   const speechRecRef = useRef(null);
+  const recordingSessionRef = useRef(0);
+  const isStartingRecordingRef = useRef(false);
+  const messagesRef = useRef(messages);
   const messagesEndRef = useRef(null);
+
+  messagesRef.current = messages;
 
   useEffect(() => {
     try {
@@ -161,9 +166,9 @@ export default function App() {
       active = false;
       unsubscribe();
       stopSpeaking();
-      if (mediaStreamRef.current) {
-        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
-      }
+      recordingSessionRef.current += 1;
+      cleanupMediaRecorder();
+      cleanupSpeechRecognition();
     };
   }, []);
 
@@ -260,7 +265,7 @@ export default function App() {
     };
 
     setMessages([...existingMessages, userMsg, assistantMsg]);
-    await playResponseAudio(data.finalAnswer, data.responseLanguage, assistantMsg.id);
+    void playResponseAudio(data.finalAnswer, data.responseLanguage, assistantMsg.id);
   }
 
   async function submitTextQuestion(rawText, { overrideLanguage = null, baseMessages = messages } = {}) {
@@ -312,11 +317,12 @@ export default function App() {
     setIsProcessing(true);
 
     try {
+      const currentMessages = messagesRef.current;
       const formData = new FormData();
       const ext = mimeType.includes("mp4") ? "m4a" : mimeType.includes("ogg") ? "ogg" : "webm";
       formData.append("audio", blob, `recording.${ext}`);
       formData.append("preferredLanguage", preferredLanguage);
-      formData.append("history", JSON.stringify(buildHistoryPayload(messages)));
+      formData.append("history", JSON.stringify(buildHistoryPayload(currentMessages)));
 
       const response = await fetch("/api/process-voice", {
         method: "POST",
@@ -328,7 +334,7 @@ export default function App() {
         throw new Error(data.error || "Unable to process voice recording.");
       }
 
-      await handlePipelineResult(data, messages);
+      await handlePipelineResult(data, currentMessages);
     } catch (err) {
       setErrorMsg(
         err?.message === "Failed to fetch"
@@ -347,14 +353,59 @@ export default function App() {
     }
   }
 
+  function cleanupMediaRecorder() {
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      recorder.onerror = null;
+      if (recorder.state !== "inactive") {
+        try {
+          recorder.stop();
+        } catch {
+          // Ignore stop errors during cleanup
+        }
+      }
+    }
+    audioChunksRef.current = [];
+    stopMediaStream();
+  }
+
+  function cleanupSpeechRecognition() {
+    const rec = speechRecRef.current;
+    speechRecRef.current = null;
+    if (rec) {
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        rec.abort();
+      } catch {
+        // Ignore abort errors on already-stopped recognition
+      }
+    }
+  }
+
   async function startRecording() {
+    if (isListening || isProcessing || isStartingRecordingRef.current) return;
+
     handleStopAudio();
+    cleanupMediaRecorder();
+    cleanupSpeechRecognition();
     setErrorMsg("");
     setVoiceNotice("");
 
+    const sessionId = ++recordingSessionRef.current;
+
     if (isMediaRecorderSupported()) {
+      isStartingRecordingRef.current = true;
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (sessionId !== recordingSessionRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
         mediaStreamRef.current = stream;
 
         const mimeType = getPreferredAudioMimeType();
@@ -371,8 +422,18 @@ export default function App() {
 
         recorder.onstop = () => {
           const finalMime = recorder.mimeType || mimeType || "audio/webm";
-          const blob = new Blob(audioChunksRef.current, { type: finalMime });
+          const chunks = audioChunksRef.current;
+          recorder.ondataavailable = null;
+          recorder.onstop = null;
+          recorder.onerror = null;
+          if (mediaRecorderRef.current === recorder) {
+            mediaRecorderRef.current = null;
+          }
+          audioChunksRef.current = [];
           stopMediaStream();
+          setIsListening(false);
+
+          const blob = new Blob(chunks, { type: finalMime });
           if (blob.size < 400) {
             setErrorMsg("Recording was too short or silent. Please tap the microphone and speak clearly.");
             return;
@@ -381,6 +442,13 @@ export default function App() {
         };
 
         recorder.onerror = () => {
+          recorder.ondataavailable = null;
+          recorder.onstop = null;
+          recorder.onerror = null;
+          if (mediaRecorderRef.current === recorder) {
+            mediaRecorderRef.current = null;
+          }
+          audioChunksRef.current = [];
           stopMediaStream();
           setIsListening(false);
           setErrorMsg("Audio recording failed. Please try again or type your question below.");
@@ -391,7 +459,8 @@ export default function App() {
         setIsListening(true);
         return;
       } catch (err) {
-        stopMediaStream();
+        cleanupMediaRecorder();
+        setIsListening(false);
         if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
           setErrorMsg("Microphone permission was denied. Please allow microphone access in your browser settings or type your question below.");
           return;
@@ -402,6 +471,8 @@ export default function App() {
         }
         setErrorMsg("Could not start audio recording. You can type your question below.");
         return;
+      } finally {
+        isStartingRecordingRef.current = false;
       }
     }
 
@@ -426,12 +497,23 @@ export default function App() {
       rec.interimResults = false;
       rec.maxAlternatives = 1;
 
+      const releaseRec = () => {
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        if (speechRecRef.current === rec) {
+          speechRecRef.current = null;
+        }
+        setIsListening(false);
+      };
+
       rec.onresult = (event) => {
         const transcript = event.results?.[0]?.[0]?.transcript || "";
-        setIsListening(false);
+        releaseRec();
         if (transcript.trim()) {
           submitTextQuestion(transcript, {
             overrideLanguage: preferredLanguage !== "auto" ? preferredLanguage : null,
+            baseMessages: messagesRef.current,
           });
         } else {
           setErrorMsg("Could not hear speech clearly. Please try again or type your question.");
@@ -439,16 +521,16 @@ export default function App() {
       };
 
       rec.onerror = (event) => {
-        setIsListening(false);
+        releaseRec();
         if (event.error === "not-allowed") {
           setErrorMsg("Microphone permission denied. Please enable microphone access or type your question.");
-        } else {
+        } else if (event.error !== "aborted") {
           setErrorMsg("Speech recognition could not complete. Please type your question below.");
         }
       };
 
       rec.onend = () => {
-        setIsListening(false);
+        releaseRec();
       };
 
       speechRecRef.current = rec;
@@ -458,17 +540,31 @@ export default function App() {
         "Using browser speech fallback for the selected language because MediaRecorder is unavailable."
       );
     } catch {
+      cleanupSpeechRecognition();
       setIsListening(false);
       setErrorMsg("Voice input is unavailable in this browser. Please type your question below.");
     }
   }
 
   function stopRecording() {
+    recordingSessionRef.current += 1;
     setIsListening(false);
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      mediaRecorderRef.current.stop();
+    if (mediaRecorderRef.current) {
+      if (mediaRecorderRef.current.state !== "inactive") {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          cleanupMediaRecorder();
+        }
+      } else {
+        cleanupMediaRecorder();
+      }
     } else if (speechRecRef.current) {
-      speechRecRef.current.stop();
+      try {
+        speechRecRef.current.stop();
+      } catch {
+        cleanupSpeechRecognition();
+      }
     }
   }
 
@@ -482,6 +578,10 @@ export default function App() {
   }
 
   function handleClearConversation() {
+    recordingSessionRef.current += 1;
+    setIsListening(false);
+    cleanupMediaRecorder();
+    cleanupSpeechRecognition();
     handleStopAudio();
     setMessages([]);
     setErrorMsg("");

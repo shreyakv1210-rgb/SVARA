@@ -31,11 +31,14 @@ export const DEFAULT_FALLBACK_MODELS = [
   "gemini-flash-lite-latest",
 ];
 export const DEFAULT_TTS_MODELS = [
-  "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
+  "gemini-3.8-flash-tts",
   "gemini-2.5-flash-preview-tts",
   "gemini-3.1-flash-tts-preview",
 ];
+
+const MODEL_COOLDOWN_MS = 60_000;
+const modelCooldownUntil = new Map();
 
 export function getGeminiConfig() {
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
@@ -102,22 +105,31 @@ export async function withGeminiRetry(
 }
 
 async function runWithModelFallback(candidates, fn) {
+  const now = Date.now();
+  const activeCandidates = candidates.filter(
+    (m) => (modelCooldownUntil.get(m) || 0) <= now
+  );
+  const queue = activeCandidates.length > 0 ? activeCandidates : candidates;
+
   let lastError;
-  for (let i = 0; i < candidates.length; i++) {
-    const candidateModel = candidates[i];
+  for (let i = 0; i < queue.length; i++) {
+    const candidateModel = queue[i];
+    const hasNextFallback = i < queue.length - 1;
     try {
-      return await withGeminiRetry(() => fn(candidateModel));
+      return await withGeminiRetry(() => fn(candidateModel), {
+        maxRetries: hasNextFallback ? 0 : 1,
+      });
     } catch (error) {
       lastError = error;
-      const hasNextFallback = i < candidates.length - 1;
       const canFallback =
         isTemporaryUnavailableError(error) || isRateLimitError(error);
       if (!canFallback || !hasNextFallback) {
         throw error;
       }
+      modelCooldownUntil.set(candidateModel, Date.now() + MODEL_COOLDOWN_MS);
       const reason = isRateLimitError(error) ? "429 RATE_LIMITED" : "503 UNAVAILABLE";
       console.warn(
-        `[SVARA] Model "${candidateModel}" returned ${reason}; falling back to "${candidates[i + 1]}".`
+        `[SVARA] Model "${candidateModel}" returned ${reason}; falling back to "${queue[i + 1]}".`
       );
     }
   }

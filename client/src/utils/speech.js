@@ -96,17 +96,21 @@ export function prepareTextForTts(text) {
     .trim();
 }
 
+let voicesInitialized = false;
+
 function loadVoices() {
   if (!isSpeechSynthesisSupported()) return Promise.resolve([]);
   const existing = window.speechSynthesis.getVoices();
-  if (existing && existing.length > 0) {
-    return Promise.resolve(existing);
+  if ((existing && existing.length > 0) || voicesInitialized) {
+    voicesInitialized = true;
+    return Promise.resolve(existing || []);
   }
   return new Promise((resolve) => {
     let resolved = false;
     const finish = () => {
       if (resolved) return;
       resolved = true;
+      voicesInitialized = true;
       window.speechSynthesis.removeEventListener("voiceschanged", finish);
       resolve(window.speechSynthesis.getVoices() || []);
     };
