@@ -102,6 +102,11 @@ function AudioControlButtons({
       >
         Stop
       </button>
+      {isLoading && (
+        <span className="audio-preparing-note" role="status" aria-live="polite">
+          Preparing audio…
+        </span>
+      )}
     </div>
   );
 }
@@ -407,6 +412,13 @@ export default function App() {
           return;
         }
         mediaStreamRef.current = stream;
+        stream.getTracks().forEach((track) => {
+          track.onended = () => {
+            if (mediaRecorderRef.current?.state === "recording") {
+              stopRecording();
+            }
+          };
+        });
 
         const mimeType = getPreferredAudioMimeType();
         const recorder = mimeType
@@ -653,7 +665,7 @@ export default function App() {
     voiceStatusText = "Understanding and finding verified answers…";
     voiceSubText = "Please wait a moment";
   } else if (audioState === "loading") {
-    voiceStatusText = "Preparing audio response…";
+    voiceStatusText = "Preparing audio…";
     voiceSubText = "Generating speech in the response language";
   } else if (audioState === "playing") {
     voiceStatusText = `Speaking answer${activeVoiceInfo?.language ? ` in ${activeVoiceInfo.language}` : ""}…`;
@@ -672,6 +684,10 @@ export default function App() {
           type="button"
           className="header-brand-btn"
           onClick={() => {
+            recordingSessionRef.current += 1;
+            setIsListening(false);
+            cleanupMediaRecorder();
+            cleanupSpeechRecognition();
             handleStopAudio();
             setScreen("welcome");
           }}

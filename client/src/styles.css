@@ -328,8 +328,15 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
+  align-items: center;
   gap: 8px;
   margin-top: 4px;
+}
+
+.audio-preparing-note {
+  font-size: 0.85rem;
+  color: var(--olive);
+  font-style: italic;
 }
 
 .voice-availability-strip {

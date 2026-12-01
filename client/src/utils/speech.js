@@ -191,17 +191,17 @@ export async function inspectTtsVoiceAvailability() {
 let activeEngine = null; // "browser" | "cloud" | null
 let activeUtterance = null;
 let activeAudio = null;
-let activeAbortController = null;
+const activeAbortControllers = new Set();
 let playbackToken = 0;
 const cloudAudioCache = new Map();
 
 export function stopSpeaking() {
   playbackToken += 1;
 
-  if (activeAbortController) {
-    activeAbortController.abort();
-    activeAbortController = null;
+  for (const controller of activeAbortControllers) {
+    controller.abort();
   }
+  activeAbortControllers.clear();
 
   if (isSpeechSynthesisSupported()) {
     window.speechSynthesis.cancel();
@@ -339,81 +339,130 @@ function speakWithBrowserVoice(cleanText, langMeta, matchedVoice, token, callbac
   });
 }
 
-async function speakWithCloudTts(cleanText, langMeta, matchedVoice, token, callbacks) {
-  const { onStart, onPause, onResume, onEnd, onLoading } = callbacks;
-  const cacheKey = `${langMeta.code}::${cleanText}`;
-
-  let objectUrl = cloudAudioCache.get(cacheKey);
-  if (!objectUrl) {
-    onLoading?.(langMeta);
-    const controller = new AbortController();
-    activeAbortController = controller;
-
-    let response;
-    try {
-      response = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: cleanText,
-          languageCode: langMeta.code,
-        }),
-        signal: controller.signal,
-      });
-    } catch (err) {
-      if (activeAbortController === controller) {
-        activeAbortController = null;
-      }
-      if (err?.name === "AbortError" || token !== playbackToken) {
-        return { spoken: false, reason: "STOPPED" };
-      }
-      return {
-        spoken: false,
-        reason: "CLOUD_TTS_NETWORK_ERROR",
-        message: matchedVoice
-          ? `Could not play ${langMeta.language} audio right now. The full response is available in text.`
-          : `No ${langMeta.language} voice is installed on this browser/device, and cloud speech synthesis could not be reached. The full response is available in text.`,
-      };
-    }
-
-    if (activeAbortController === controller) {
-      activeAbortController = null;
-    }
-
-    if (token !== playbackToken) {
-      return { spoken: false, reason: "STOPPED" };
-    }
-
-    if (!response.ok) {
-      const errData = await response.json().catch(() => ({}));
-      const serverMsg = errData?.error ? ` (${errData.error})` : "";
-      return {
-        spoken: false,
-        reason: "CLOUD_TTS_FAILED",
-        message: matchedVoice
-          ? `Browser and cloud speech playback failed for ${langMeta.language}${serverMsg}. Please read the written response.`
-          : `No ${langMeta.language} voice is installed on this browser/device, and cloud TTS could not generate audio right now${serverMsg}. The full response is available in text.`,
-      };
-    }
-
-    const audioBlob = await response.blob();
-    if (!audioBlob || audioBlob.size === 0) {
-      return {
-        spoken: false,
-        reason: "EMPTY_AUDIO",
-        message: `No audio data was generated for ${langMeta.language}. Please read the written response.`,
-      };
-    }
-    objectUrl = URL.createObjectURL(audioBlob);
-    cloudAudioCache.set(cacheKey, objectUrl);
+function splitTextIntoTtsChunks(text, firstMax = 180, restMax = 360) {
+  const clean = String(text || "").trim();
+  if (!clean || clean.length <= firstMax + 40) {
+    return clean ? [clean] : [];
   }
+
+  const rawSentences = clean
+    .split(/(?<!\b\d{1,2})(?<=[.!?।])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const chunks = [];
+  let current = "";
+  const getLimit = () => (chunks.length === 0 ? firstMax : restMax);
+
+  for (const sentence of rawSentences) {
+    const limit = getLimit();
+    if (!current) {
+      if (sentence.length <= limit) {
+        current = sentence;
+      } else {
+        // Split extra-long single sentences cleanly on clause/word boundaries
+        const parts = sentence.split(/(?<=[,;:])\s+/);
+        let sub = "";
+        for (const part of parts) {
+          if (!sub) {
+            sub = part;
+          } else if (`${sub} ${part}`.length <= getLimit()) {
+            sub = `${sub} ${part}`;
+          } else {
+            chunks.push(sub);
+            sub = part;
+          }
+        }
+        current = sub;
+      }
+      continue;
+    }
+
+    if (`${current} ${sentence}`.length <= limit) {
+      current = `${current} ${sentence}`;
+    } else {
+      chunks.push(current);
+      current = sentence;
+    }
+  }
+
+  if (current) {
+    chunks.push(current);
+  }
+  return chunks;
+}
+
+async function fetchCloudTtsChunkUrl(chunkText, langMeta, matchedVoice, token) {
+  const cacheKey = `${langMeta.code}::${chunkText}`;
+  const cached = cloudAudioCache.get(cacheKey);
+  if (cached) {
+    return { ok: true, objectUrl: cached };
+  }
+
+  const controller = new AbortController();
+  activeAbortControllers.add(controller);
+
+  let response;
+  try {
+    response = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: chunkText,
+        languageCode: langMeta.code,
+      }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    activeAbortControllers.delete(controller);
+    if (err?.name === "AbortError" || token !== playbackToken) {
+      return { ok: false, reason: "STOPPED" };
+    }
+    return {
+      ok: false,
+      reason: "CLOUD_TTS_NETWORK_ERROR",
+      message: matchedVoice
+        ? `Could not play ${langMeta.language} audio right now. The full response is available in text.`
+        : `No ${langMeta.language} voice is installed on this browser/device, and cloud speech synthesis could not be reached. The full response is available in text.`,
+    };
+  }
+
+  activeAbortControllers.delete(controller);
 
   if (token !== playbackToken) {
-    return { spoken: false, reason: "STOPPED" };
+    return { ok: false, reason: "STOPPED" };
   }
 
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    const serverMsg = errData?.error ? ` (${errData.error})` : "";
+    return {
+      ok: false,
+      reason: "CLOUD_TTS_FAILED",
+      message: matchedVoice
+        ? `Browser and cloud speech playback failed for ${langMeta.language}${serverMsg}. Please read the written response.`
+        : `No ${langMeta.language} voice is installed on this browser/device, and cloud TTS could not generate audio right now${serverMsg}. The full response is available in text.`,
+    };
+  }
+
+  const audioBlob = await response.blob();
+  if (!audioBlob || audioBlob.size === 0) {
+    return {
+      ok: false,
+      reason: "EMPTY_AUDIO",
+      message: `No audio data was generated for ${langMeta.language}. Please read the written response.`,
+    };
+  }
+
+  const objectUrl = URL.createObjectURL(audioBlob);
+  cloudAudioCache.set(cacheKey, objectUrl);
+  return { ok: true, objectUrl };
+}
+
+function playCloudAudioUrl(objectUrl, langMeta, fallbackNotice, token, { isFirstChunk, onStart, onPause, onResume }) {
   return new Promise((resolve) => {
     let settled = false;
+    let started = false;
     const finish = (result) => {
       if (settled) return;
       settled = true;
@@ -430,19 +479,22 @@ async function speakWithCloudTts(cleanText, langMeta, matchedVoice, token, callb
     activeAudio = audio;
     activeEngine = "cloud";
 
-    const fallbackNotice = matchedVoice
-      ? `Browser ${langMeta.language} voice was unavailable; playing generated ${langMeta.language} cloud speech.`
-      : `No ${langMeta.language} voice found on this browser/device; playing generated ${langMeta.language} cloud speech.`;
-
     audio.onplay = () => {
       if (token !== playbackToken) return;
-      onStart?.({
-        engine: "cloud",
-        voiceName: `Cloud ${langMeta.language} Voice`,
-        voiceLang: langMeta.bcp47,
-        language: langMeta.language,
-        notice: fallbackNotice,
-      });
+      if (!started) {
+        started = true;
+        if (isFirstChunk) {
+          onStart?.({
+            engine: "cloud",
+            voiceName: `Cloud ${langMeta.language} Voice`,
+            voiceLang: langMeta.bcp47,
+            language: langMeta.language,
+            notice: fallbackNotice,
+          });
+        }
+      } else {
+        onResume?.();
+      }
     };
 
     audio.onpause = () => {
@@ -455,18 +507,10 @@ async function speakWithCloudTts(cleanText, langMeta, matchedVoice, token, callb
         finish({ spoken: false, reason: "STOPPED" });
         return;
       }
-      onEnd?.();
-      finish({
-        spoken: true,
-        engine: "cloud",
-        voiceName: `Cloud ${langMeta.language} Voice`,
-        voiceLang: langMeta.bcp47,
-        notice: fallbackNotice,
-      });
+      finish({ spoken: true });
     };
 
     audio.onerror = () => {
-      onEnd?.();
       finish({
         spoken: false,
         reason: "AUDIO_PLAYBACK_ERROR",
@@ -477,7 +521,6 @@ async function speakWithCloudTts(cleanText, langMeta, matchedVoice, token, callb
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === "function") {
       playPromise.catch((err) => {
-        onEnd?.();
         if (token !== playbackToken) {
           finish({ spoken: false, reason: "STOPPED" });
           return;
@@ -498,6 +541,85 @@ async function speakWithCloudTts(cleanText, langMeta, matchedVoice, token, callb
       });
     }
   });
+}
+
+async function speakWithCloudTts(cleanText, langMeta, matchedVoice, token, callbacks) {
+  const { onStart, onPause, onResume, onEnd, onLoading } = callbacks;
+  const chunks = splitTextIntoTtsChunks(cleanText);
+  if (chunks.length === 0) {
+    return { spoken: false, reason: "EMPTY_TEXT" };
+  }
+
+  const fallbackNotice = matchedVoice
+    ? `Browser ${langMeta.language} voice was unavailable; playing generated ${langMeta.language} cloud speech.`
+    : `No ${langMeta.language} voice found on this browser/device; playing generated ${langMeta.language} cloud speech.`;
+
+  const firstCacheKey = `${langMeta.code}::${chunks[0]}`;
+  if (!cloudAudioCache.has(firstCacheKey)) {
+    onLoading?.(langMeta);
+  }
+
+  const chunkPromises = new Array(chunks.length);
+  chunkPromises[0] = fetchCloudTtsChunkUrl(chunks[0], langMeta, matchedVoice, token);
+
+  for (let i = 0; i < chunks.length; i++) {
+    if (token !== playbackToken) {
+      return { spoken: false, reason: "STOPPED" };
+    }
+
+    const chunkResult = await chunkPromises[i];
+    if (token !== playbackToken) {
+      return { spoken: false, reason: "STOPPED" };
+    }
+
+    if (!chunkResult.ok) {
+      if (i > 0) {
+        onEnd?.();
+      }
+      return {
+        spoken: false,
+        reason: chunkResult.reason,
+        message:
+          i === 0
+            ? chunkResult.message
+            : `Audio stopped after segment ${i} because the next segment could not be generated. The full response is available in text.`,
+      };
+    }
+
+    // Prefetch the next chunk in parallel while this chunk plays
+    if (i + 1 < chunks.length && !chunkPromises[i + 1]) {
+      chunkPromises[i + 1] = fetchCloudTtsChunkUrl(
+        chunks[i + 1],
+        langMeta,
+        matchedVoice,
+        token
+      );
+    }
+
+    const playResult = await playCloudAudioUrl(
+      chunkResult.objectUrl,
+      langMeta,
+      fallbackNotice,
+      token,
+      { isFirstChunk: i === 0, onStart, onPause, onResume }
+    );
+
+    if (!playResult.spoken) {
+      if (playResult.reason !== "STOPPED") {
+        onEnd?.();
+      }
+      return playResult;
+    }
+  }
+
+  onEnd?.();
+  return {
+    spoken: true,
+    engine: "cloud",
+    voiceName: `Cloud ${langMeta.language} Voice`,
+    voiceLang: langMeta.bcp47,
+    notice: fallbackNotice,
+  };
 }
 
 /**
