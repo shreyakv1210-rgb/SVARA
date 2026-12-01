@@ -332,6 +332,32 @@ button:disabled {
   margin-top: 4px;
 }
 
+.voice-availability-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.voice-chip {
+  font-size: 0.75rem;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background-color: var(--ivory);
+  color: var(--charcoal);
+}
+
+.voice-chip.device {
+  border-color: rgba(52, 72, 59, 0.28);
+  color: var(--forest);
+}
+
+.voice-chip.cloud {
+  color: var(--olive);
+}
+
 .secondary-btn {
   min-height: 44px;
   padding: 8px 16px;

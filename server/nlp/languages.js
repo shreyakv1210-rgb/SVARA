@@ -4,7 +4,7 @@ export const SUPPORTED_LANGUAGES = {
     name: "English",
     nativeName: "English",
     bcp47: "en-IN",
-    fallbackBcp47: ["en-IN", "en-US", "en-GB", "en"],
+    fallbackBcp47: ["en-IN", "en-US", "en-GB", "en-AU", "en"],
   },
   kn: {
     code: "kn",
@@ -25,7 +25,7 @@ export const SUPPORTED_LANGUAGES = {
     name: "Tamil",
     nativeName: "தமிழ்",
     bcp47: "ta-IN",
-    fallbackBcp47: ["ta-IN", "ta"],
+    fallbackBcp47: ["ta-IN", "ta-SG", "ta-MY", "ta-LK", "ta"],
   },
   te: {
     code: "te",

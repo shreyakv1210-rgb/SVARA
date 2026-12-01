@@ -30,6 +30,12 @@ export const DEFAULT_FALLBACK_MODELS = [
   "gemini-3-flash-preview",
   "gemini-flash-lite-latest",
 ];
+export const DEFAULT_TTS_MODELS = [
+  "gemini-3.8-flash-tts",
+  "gemini-3.8-flash-lite-tts",
+  "gemini-2.5-flash-preview-tts",
+  "gemini-3.1-flash-tts-preview",
+];
 
 export function getGeminiConfig() {
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
@@ -95,6 +101,29 @@ export async function withGeminiRetry(
   throw lastError;
 }
 
+async function runWithModelFallback(candidates, fn) {
+  let lastError;
+  for (let i = 0; i < candidates.length; i++) {
+    const candidateModel = candidates[i];
+    try {
+      return await withGeminiRetry(() => fn(candidateModel));
+    } catch (error) {
+      lastError = error;
+      const hasNextFallback = i < candidates.length - 1;
+      const canFallback =
+        isTemporaryUnavailableError(error) || isRateLimitError(error);
+      if (!canFallback || !hasNextFallback) {
+        throw error;
+      }
+      const reason = isRateLimitError(error) ? "429 RATE_LIMITED" : "503 UNAVAILABLE";
+      console.warn(
+        `[SVARA] Model "${candidateModel}" returned ${reason}; falling back to "${candidates[i + 1]}".`
+      );
+    }
+  }
+  throw lastError;
+}
+
 export function createGeminiClient() {
   const { apiKey, model, fallbackModels } = getGeminiConfig();
   const ai = new GoogleGenAI({ apiKey });
@@ -106,35 +135,106 @@ export function createGeminiClient() {
       primaryModel,
       ...fallbackModels.filter((m) => m !== primaryModel),
     ];
-
-    let lastError;
-    for (let i = 0; i < candidates.length; i++) {
-      const candidateModel = candidates[i];
-      try {
-        return await withGeminiRetry(() =>
-          originalGenerateContent(
-            { ...params, model: candidateModel },
-            ...rest
-          )
-        );
-      } catch (error) {
-        lastError = error;
-        const hasNextFallback = i < candidates.length - 1;
-        const canFallback =
-          isTemporaryUnavailableError(error) || isRateLimitError(error);
-        if (!canFallback || !hasNextFallback) {
-          throw error;
-        }
-        const reason = isRateLimitError(error) ? "429 RATE_LIMITED" : "503 UNAVAILABLE";
-        console.warn(
-          `[SVARA] Model "${candidateModel}" returned ${reason}; falling back to "${candidates[i + 1]}".`
-        );
-      }
-    }
-    throw lastError;
+    return runWithModelFallback(candidates, (candidateModel) =>
+      originalGenerateContent({ ...params, model: candidateModel }, ...rest)
+    );
   };
 
   return { ai, model };
+}
+
+function pcmToWavBuffer(pcmBuffer, sampleRate = 24000, channels = 1, bitsPerSample = 16) {
+  const byteRate = (sampleRate * channels * bitsPerSample) / 8;
+  const blockAlign = (channels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcmBuffer.length, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcmBuffer.length, 40);
+  return Buffer.concat([header, pcmBuffer]);
+}
+
+function normalizeAudioPayload(inlineData) {
+  const rawBuffer = Buffer.from(inlineData.data, "base64");
+  const mime = String(inlineData.mimeType || "audio/wav").toLowerCase();
+  const hasRiffHeader = rawBuffer.length >= 4 && rawBuffer.subarray(0, 4).toString("ascii") === "RIFF";
+
+  if (!hasRiffHeader && (mime.includes("audio/l16") || mime.includes("audio/pcm"))) {
+    const rateMatch = mime.match(/rate=(\d+)/);
+    const channelsMatch = mime.match(/channels=(\d+)/);
+    const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+    const channels = channelsMatch ? Number(channelsMatch[1]) : 1;
+    return {
+      audioBuffer: pcmToWavBuffer(rawBuffer, sampleRate, channels),
+      mimeType: "audio/wav",
+    };
+  }
+
+  return {
+    audioBuffer: rawBuffer,
+    mimeType: inlineData.mimeType || "audio/wav",
+  };
+}
+
+/**
+ * Synthesizes speech in the response text's own language using Gemini TTS models.
+ */
+export async function synthesizeSpeech(text, voiceName = "Kore") {
+  const cleanText = String(text || "").trim();
+  if (!cleanText) {
+    const err = new Error("Cannot synthesize empty text.");
+    err.code = "EMPTY_INPUT";
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const { apiKey } = getGeminiConfig();
+  const ai = new GoogleGenAI({ apiKey });
+  const envTtsModel = (process.env.GEMINI_TTS_MODEL || "").trim();
+  const ttsCandidates = envTtsModel
+    ? [envTtsModel, ...DEFAULT_TTS_MODELS.filter((m) => m !== envTtsModel)]
+    : DEFAULT_TTS_MODELS;
+
+  try {
+    return await runWithModelFallback(ttsCandidates, async (ttsModel) => {
+      const response = await ai.models.generateContent({
+        model: ttsModel,
+        contents: [{ parts: [{ text: cleanText }] }],
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
+          },
+        },
+      });
+
+      const part = response?.candidates?.[0]?.content?.parts?.find(
+        (p) => p.inlineData?.data
+      );
+      if (!part?.inlineData?.data) {
+        const err = new Error("TTS model returned no audio data.");
+        err.code = "EMPTY_TTS_AUDIO";
+        err.statusCode = 502;
+        throw err;
+      }
+
+      const { audioBuffer, mimeType } = normalizeAudioPayload(part.inlineData);
+      return { audioBuffer, mimeType, model: ttsModel };
+    });
+  } catch (err) {
+    throw mapGeminiError(err);
+  }
 }
 
 export function mapGeminiError(error) {

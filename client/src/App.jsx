@@ -2,9 +2,13 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   getPreferredAudioMimeType,
   getSpeechRecognitionConstructor,
+  inspectTtsVoiceAvailability,
   isMediaRecorderSupported,
+  pauseSpeaking,
+  resumeSpeaking,
   speakAnswer,
   stopSpeaking,
+  subscribeVoicesChanged,
 } from "./utils/speech.js";
 
 const LANGUAGE_OPTIONS = [
@@ -57,6 +61,51 @@ function StopSquareIcon() {
   );
 }
 
+function AudioControlButtons({
+  className,
+  ariaLabel,
+  isActive,
+  audioState,
+  isProcessing,
+  canPlay,
+  onPlay,
+  onPause,
+  onStop,
+}) {
+  const isPlaying = isActive && audioState === "playing";
+  const isLoading = isActive && audioState === "loading";
+  const isPaused = isActive && audioState === "paused";
+
+  return (
+    <div className={className} role="group" aria-label={ariaLabel}>
+      <button
+        type="button"
+        className="secondary-btn"
+        onClick={onPlay}
+        disabled={isProcessing || isPlaying || isLoading || (!canPlay && !isPaused)}
+      >
+        Play
+      </button>
+      <button
+        type="button"
+        className="secondary-btn"
+        onClick={onPause}
+        disabled={!isPlaying}
+      >
+        Pause
+      </button>
+      <button
+        type="button"
+        className="secondary-btn"
+        onClick={onStop}
+        disabled={!isActive || audioState === "idle"}
+      >
+        Stop
+      </button>
+    </div>
+  );
+}
+
 export default function App() {
   const [screen, setScreen] = useState("welcome");
   const [preferredLanguage, setPreferredLanguage] = useState(() => {
@@ -71,7 +120,10 @@ export default function App() {
   const [textInput, setTextInput] = useState("");
   const [isListening, setIsListening] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [audioState, setAudioState] = useState("idle"); // idle | loading | playing | paused
+  const [activeAudioMsgId, setActiveAudioMsgId] = useState(null);
+  const [activeVoiceInfo, setActiveVoiceInfo] = useState(null);
+  const [voiceAvailability, setVoiceAvailability] = useState(null);
   const [errorMsg, setErrorMsg] = useState("");
   const [voiceNotice, setVoiceNotice] = useState("");
   const [lastPipelineDebug, setLastPipelineDebug] = useState(null);
@@ -96,7 +148,18 @@ export default function App() {
   }, [messages]);
 
   useEffect(() => {
+    let active = true;
+    const refreshVoices = () => {
+      inspectTtsVoiceAvailability().then((info) => {
+        if (active) setVoiceAvailability(info);
+      });
+    };
+    refreshVoices();
+    const unsubscribe = subscribeVoicesChanged(refreshVoices);
+
     return () => {
+      active = false;
+      unsubscribe();
       stopSpeaking();
       if (mediaStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -112,21 +175,58 @@ export default function App() {
     }));
   }
 
-  async function playResponseAudio(text, responseLanguage) {
+  async function playResponseAudio(text, responseLanguage, messageId = null) {
     setVoiceNotice("");
+    setActiveAudioMsgId(messageId);
     const result = await speakAnswer(text, responseLanguage, {
-      onStart: () => setIsSpeaking(true),
-      onEnd: () => setIsSpeaking(false),
-      onError: () => setIsSpeaking(false),
+      onLoading: () => {
+        setAudioState("loading");
+        setActiveVoiceInfo(null);
+      },
+      onStart: (info) => {
+        setAudioState("playing");
+        setActiveVoiceInfo(info || null);
+        if (info?.notice) {
+          setVoiceNotice(info.notice);
+        }
+      },
+      onPause: () => setAudioState("paused"),
+      onResume: () => setAudioState("playing"),
+      onEnd: () => {
+        setAudioState("idle");
+        setActiveAudioMsgId(null);
+      },
+      onError: () => {
+        setAudioState("idle");
+        setActiveAudioMsgId(null);
+      },
     });
-    if (!result.spoken && result.message) {
-      setVoiceNotice(result.message);
+    if (!result.spoken) {
+      setAudioState("idle");
+      setActiveAudioMsgId(null);
+      if (result.message) {
+        setVoiceNotice(result.message);
+      }
+    }
+  }
+
+  function handlePauseAudio() {
+    if (pauseSpeaking()) {
+      setAudioState("paused");
+    }
+  }
+
+  function handleResumeAudio() {
+    if (resumeSpeaking()) {
+      setAudioState("playing");
     }
   }
 
   function handleStopAudio() {
     stopSpeaking();
-    setIsSpeaking(false);
+    setAudioState("idle");
+    setActiveAudioMsgId(null);
+    setActiveVoiceInfo(null);
   }
 
   async function handlePipelineResult(data, existingMessages = messages) {
@@ -160,7 +260,7 @@ export default function App() {
     };
 
     setMessages([...existingMessages, userMsg, assistantMsg]);
-    await playResponseAudio(data.finalAnswer, data.responseLanguage);
+    await playResponseAudio(data.finalAnswer, data.responseLanguage, assistantMsg.id);
   }
 
   async function submitTextQuestion(rawText, { overrideLanguage = null, baseMessages = messages } = {}) {
@@ -452,9 +552,17 @@ export default function App() {
   } else if (isProcessing) {
     voiceStatusText = "Understanding and finding verified answers…";
     voiceSubText = "Please wait a moment";
-  } else if (isSpeaking) {
-    voiceStatusText = "Speaking answer…";
-    voiceSubText = "Tap Stop audio anytime";
+  } else if (audioState === "loading") {
+    voiceStatusText = "Preparing audio response…";
+    voiceSubText = "Generating speech in the response language";
+  } else if (audioState === "playing") {
+    voiceStatusText = `Speaking answer${activeVoiceInfo?.language ? ` in ${activeVoiceInfo.language}` : ""}…`;
+    voiceSubText = activeVoiceInfo?.voiceName
+      ? `Voice: ${activeVoiceInfo.voiceName}`
+      : "Use Pause or Stop anytime";
+  } else if (audioState === "paused") {
+    voiceStatusText = "Audio paused";
+    voiceSubText = "Tap Play to resume or Stop to cancel";
   }
 
   return (
@@ -515,31 +623,45 @@ export default function App() {
         <p className="voice-status" aria-live="polite">{voiceStatusText}</p>
         <p className="voice-substatus">{voiceSubText}</p>
 
-        {(latestAssistantMsg || isSpeaking) && (
-          <div className="audio-controls-bar">
-            {latestAssistantMsg && (
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={() =>
-                  playResponseAudio(
-                    latestAssistantMsg.text,
-                    latestAssistantMsg.responseLanguage
-                  )
+        {(latestAssistantMsg || audioState !== "idle") && (
+          <AudioControlButtons
+            className="audio-controls-bar"
+            ariaLabel="Audio playback controls"
+            isActive={audioState !== "idle"}
+            audioState={audioState}
+            isProcessing={isProcessing}
+            canPlay={Boolean(latestAssistantMsg)}
+            onPlay={() => {
+              if (audioState === "paused") {
+                handleResumeAudio();
+              } else if (latestAssistantMsg) {
+                playResponseAudio(
+                  latestAssistantMsg.text,
+                  latestAssistantMsg.responseLanguage,
+                  latestAssistantMsg.id
+                );
+              }
+            }}
+            onPause={handlePauseAudio}
+            onStop={handleStopAudio}
+          />
+        )}
+
+        {voiceAvailability && (
+          <div className="voice-availability-strip" aria-label="Text-to-speech voice availability">
+            {Object.values(voiceAvailability.languages).map((item) => (
+              <span
+                key={item.code}
+                className={`voice-chip ${item.browserVoiceAvailable ? "device" : "cloud"}`}
+                title={
+                  item.browserVoiceAvailable
+                    ? `${item.language}: Device voice (${item.voiceName})`
+                    : `${item.language}: No device voice installed — uses cloud TTS fallback`
                 }
-                disabled={isProcessing}
               >
-                Replay answer
-              </button>
-            )}
-            <button
-              type="button"
-              className="secondary-btn"
-              onClick={handleStopAudio}
-              disabled={!isSpeaking}
-            >
-              Stop audio
-            </button>
+                {item.nativeName}: {item.browserVoiceAvailable ? "Device voice" : "Cloud TTS"}
+              </span>
+            ))}
           </div>
         )}
       </section>
@@ -643,24 +765,23 @@ export default function App() {
               )}
 
               {msg.role === "assistant" && (
-                <div className="turn-actions">
-                  <button
-                    type="button"
-                    className="secondary-btn"
-                    onClick={() => playResponseAudio(msg.text, msg.responseLanguage)}
-                  >
-                    Replay answer
-                  </button>
-                  {isSpeaking && (
-                    <button
-                      type="button"
-                      className="secondary-btn"
-                      onClick={handleStopAudio}
-                    >
-                      Stop audio
-                    </button>
-                  )}
-                </div>
+                <AudioControlButtons
+                  className="turn-actions"
+                  ariaLabel="Message audio controls"
+                  isActive={activeAudioMsgId === msg.id}
+                  audioState={audioState}
+                  isProcessing={isProcessing}
+                  canPlay={true}
+                  onPlay={() => {
+                    if (activeAudioMsgId === msg.id && audioState === "paused") {
+                      handleResumeAudio();
+                    } else {
+                      playResponseAudio(msg.text, msg.responseLanguage, msg.id);
+                    }
+                  }}
+                  onPause={handlePauseAudio}
+                  onStop={handleStopAudio}
+                />
               )}
             </article>
           ))

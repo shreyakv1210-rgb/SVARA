@@ -6,7 +6,8 @@ import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
 import { runSvaraPipeline } from "./nlp/pipeline.js";
-import { SUPPORTED_LANGUAGES } from "./nlp/languages.js";
+import { SUPPORTED_LANGUAGES, normalizeLanguageCode } from "./nlp/languages.js";
+import { synthesizeSpeech } from "./nlp/geminiClient.js";
 
 dotenv.config();
 
@@ -112,6 +113,39 @@ app.post("/api/process-voice", upload.single("audio"), async (req, res) => {
       error: err?.message || "Voice processing failed. Please try again or type your question.",
       code: err?.code || "VOICE_PROCESSING_ERROR",
       details: err?.details || null,
+    });
+  }
+});
+
+app.post("/api/tts", async (req, res) => {
+  try {
+    const { text, languageCode } = req.body || {};
+    const cleanText = String(text || "").trim();
+    if (!cleanText) {
+      return res.status(400).json({
+        error: "No text provided for speech synthesis.",
+        code: "EMPTY_INPUT",
+      });
+    }
+
+    if (languageCode && !normalizeLanguageCode(languageCode)) {
+      return res.status(400).json({
+        error: `Unsupported language for speech synthesis: ${languageCode}`,
+        code: "UNSUPPORTED_LANGUAGE",
+      });
+    }
+
+    const { audioBuffer, mimeType, model } = await synthesizeSpeech(
+      cleanText.slice(0, 4000)
+    );
+    res.setHeader("Content-Type", mimeType);
+    res.setHeader("X-SVARA-TTS-Model", model);
+    return res.send(audioBuffer);
+  } catch (err) {
+    const status = err?.statusCode || 502;
+    return res.status(status).json({
+      error: err?.message || "Speech synthesis failed on the server.",
+      code: err?.code || "TTS_SYNTHESIS_ERROR",
     });
   }
 });

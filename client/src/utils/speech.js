@@ -1,3 +1,41 @@
+const SUPPORTED_TTS_LANGUAGES = {
+  en: {
+    code: "en",
+    language: "English",
+    nativeName: "English",
+    bcp47: "en-IN",
+    fallbackBcp47: ["en-IN", "en-US", "en-GB", "en-AU", "en"],
+  },
+  kn: {
+    code: "kn",
+    language: "Kannada",
+    nativeName: "ಕನ್ನಡ",
+    bcp47: "kn-IN",
+    fallbackBcp47: ["kn-IN", "kn"],
+  },
+  hi: {
+    code: "hi",
+    language: "Hindi",
+    nativeName: "हिन्दी",
+    bcp47: "hi-IN",
+    fallbackBcp47: ["hi-IN", "hi"],
+  },
+  ta: {
+    code: "ta",
+    language: "Tamil",
+    nativeName: "தமிழ்",
+    bcp47: "ta-IN",
+    fallbackBcp47: ["ta-IN", "ta-SG", "ta-MY", "ta-LK", "ta"],
+  },
+  te: {
+    code: "te",
+    language: "Telugu",
+    nativeName: "తెలుగు",
+    bcp47: "te-IN",
+    fallbackBcp47: ["te-IN", "te"],
+  },
+};
+
 export function getPreferredAudioMimeType() {
   if (typeof MediaRecorder === "undefined") return null;
   const candidates = [
@@ -33,10 +71,29 @@ export function isSpeechSynthesisSupported() {
   return typeof window !== "undefined" && "speechSynthesis" in window;
 }
 
-export function stopSpeaking() {
-  if (isSpeechSynthesisSupported()) {
-    window.speechSynthesis.cancel();
-  }
+function normalizeTag(tag) {
+  return String(tag || "").trim().replace(/_/g, "-").toLowerCase();
+}
+
+function resolveLanguageMeta(responseLanguage) {
+  const code = String(responseLanguage?.code || "en").toLowerCase();
+  const base = SUPPORTED_TTS_LANGUAGES[code] || SUPPORTED_TTS_LANGUAGES.en;
+  return {
+    ...base,
+    ...responseLanguage,
+    code: base.code,
+    fallbackBcp47: responseLanguage?.fallbackBcp47 || base.fallbackBcp47,
+  };
+}
+
+export function prepareTextForTts(text) {
+  return String(text || "")
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
+    .replace(/[*_`~]/g, "")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^\s*[-•]\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function loadVoices() {
@@ -54,97 +111,447 @@ function loadVoices() {
       resolve(window.speechSynthesis.getVoices() || []);
     };
     window.speechSynthesis.addEventListener("voiceschanged", finish);
-    setTimeout(finish, 400);
+    setTimeout(finish, 650);
   });
 }
 
-function findMatchingVoice(voices, languageMeta) {
+export function subscribeVoicesChanged(callback) {
+  if (!isSpeechSynthesisSupported()) return () => {};
+  window.speechSynthesis.addEventListener("voiceschanged", callback);
+  return () => {
+    window.speechSynthesis.removeEventListener("voiceschanged", callback);
+  };
+}
+
+export function findMatchingVoice(voices, languageMeta) {
   if (!voices?.length || !languageMeta) return null;
-  const code = languageMeta.code.toLowerCase();
-  const bcp = (languageMeta.bcp47 || "").toLowerCase();
-  const name = (languageMeta.language || "").toLowerCase();
+  const code = String(languageMeta.code || "").toLowerCase();
+  const tags = (languageMeta.fallbackBcp47 || [languageMeta.bcp47])
+    .map(normalizeTag)
+    .filter(Boolean);
+  const name = String(languageMeta.language || "").toLowerCase();
+  const nativeName = String(languageMeta.nativeName || "").toLowerCase();
 
-  // 1. Exact BCP-47 match (e.g. kn-IN, hi-IN, ta-IN, te-IN, en-IN)
-  let match = voices.find((v) => v.lang?.toLowerCase() === bcp);
-  if (match) return match;
-
-  // 2. Language prefix match (e.g. kn, hi, ta, te, en-US)
-  match = voices.find((v) => v.lang?.toLowerCase().startsWith(`${code}-`) || v.lang?.toLowerCase() === code);
-  if (match) return match;
-
-  // 3. Voice name match (some browsers label voices like "Google ಕನ್ನಡ" or "Microsoft Heera - Hindi")
-  if (name) {
-    match = voices.find((v) => v.name?.toLowerCase().includes(name));
-    if (match) return match;
+  // 1. Exact BCP-47 priority match (e.g. kn-IN, hi-IN, ta-IN, te-IN, en-IN)
+  for (const tag of tags) {
+    const exact = voices.find((v) => normalizeTag(v.lang) === tag);
+    if (exact) return exact;
   }
 
-  return null;
+  // 2. Language prefix match (e.g. kn, kn-IN, ta-SG)
+  if (code) {
+    const prefixMatch = voices.find((v) => {
+      const vLang = normalizeTag(v.lang);
+      return vLang === code || vLang.startsWith(`${code}-`);
+    });
+    if (prefixMatch) return prefixMatch;
+  }
+
+  // 3. Voice name or native script match (e.g. "Google ಕನ್ನಡ", "Microsoft Heera - Hindi")
+  const nameMatch = voices.find((v) => {
+    const vName = String(v.name || "").toLowerCase();
+    return (name && vName.includes(name)) || (nativeName && vName.includes(nativeName));
+  });
+  return nameMatch || null;
 }
 
 /**
- * Speaks the final translated answer using browser SpeechSynthesis.
- * Prevents overlapping audio and checks whether a suitable regional voice exists.
+ * Inspects actual browser/device SpeechSynthesis voices across all 5 supported languages.
  */
-export async function speakAnswer(text, responseLanguage, { onStart, onEnd, onError } = {}) {
-  const cleanText = String(text || "").trim();
-  if (!cleanText) {
-    return { spoken: false, reason: "EMPTY_TEXT" };
-  }
+export async function inspectTtsVoiceAvailability() {
+  const supported = isSpeechSynthesisSupported();
+  const voices = supported ? await loadVoices() : [];
+  const languages = {};
 
-  if (!isSpeechSynthesisSupported()) {
-    return {
-      spoken: false,
-      reason: "UNSUPPORTED_TTS",
-      message: "Audio playback is not supported in this browser. Please read the written answer.",
+  for (const meta of Object.values(SUPPORTED_TTS_LANGUAGES)) {
+    const match = findMatchingVoice(voices, meta);
+    languages[meta.code] = {
+      code: meta.code,
+      language: meta.language,
+      nativeName: meta.nativeName,
+      bcp47: meta.bcp47,
+      browserVoiceAvailable: Boolean(match),
+      voiceName: match?.name || null,
+      voiceLang: match?.lang || null,
     };
   }
 
-  stopSpeaking();
+  return {
+    speechSynthesisSupported: supported,
+    totalDeviceVoices: voices.length,
+    languages,
+  };
+}
 
-  const voices = await loadVoices();
-  const matchedVoice = findMatchingVoice(voices, responseLanguage);
+// Active playback state (single playback channel to prevent overlapping audio)
+let activeEngine = null; // "browser" | "cloud" | null
+let activeUtterance = null;
+let activeAudio = null;
+let activeAbortController = null;
+let playbackToken = 0;
+const cloudAudioCache = new Map();
 
-  // Do not force a mismatched English voice to read Kannada/Hindi/Tamil/Telugu script
-  if (!matchedVoice && responseLanguage?.code !== "en") {
-    return {
-      spoken: false,
-      reason: "NO_REGIONAL_VOICE",
-      message: `No ${responseLanguage?.language || "regional"} voice is installed on this browser/device. The full answer is shown in text above.`,
-    };
+export function stopSpeaking() {
+  playbackToken += 1;
+
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
   }
+
+  if (isSpeechSynthesisSupported()) {
+    window.speechSynthesis.cancel();
+  }
+  activeUtterance = null;
+
+  if (activeAudio) {
+    activeAudio.onplay = null;
+    activeAudio.onpause = null;
+    activeAudio.onended = null;
+    activeAudio.onerror = null;
+    activeAudio.pause();
+    try {
+      activeAudio.currentTime = 0;
+    } catch {
+      // Ignore seek errors if metadata wasn't loaded
+    }
+    activeAudio = null;
+  }
+
+  activeEngine = null;
+}
+
+export function pauseSpeaking() {
+  if (activeEngine === "browser" && isSpeechSynthesisSupported()) {
+    if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
+      window.speechSynthesis.pause();
+      return true;
+    }
+  } else if (activeEngine === "cloud" && activeAudio && !activeAudio.paused) {
+    activeAudio.pause();
+    return true;
+  }
+  return false;
+}
+
+export function resumeSpeaking() {
+  if (activeEngine === "browser" && isSpeechSynthesisSupported()) {
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+      return true;
+    }
+  } else if (activeEngine === "cloud" && activeAudio && activeAudio.paused) {
+    const playPromise = activeAudio.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch(() => {});
+    }
+    return true;
+  }
+  return false;
+}
+
+function speakWithBrowserVoice(cleanText, langMeta, matchedVoice, token, callbacks) {
+  const { onStart, onPause, onResume, onEnd } = callbacks;
 
   return new Promise((resolve) => {
+    let settled = false;
+    let started = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (activeUtterance === utterance) {
+        activeUtterance = null;
+      }
+      if (activeEngine === "browser") {
+        activeEngine = null;
+      }
+      resolve(result);
+    };
+
     const utterance = new SpeechSynthesisUtterance(cleanText);
-    if (matchedVoice) {
-      utterance.voice = matchedVoice;
-      utterance.lang = matchedVoice.lang;
-    } else {
-      utterance.lang = responseLanguage?.bcp47 || "en-IN";
-    }
+    utterance.voice = matchedVoice;
+    utterance.lang = matchedVoice.lang || langMeta.bcp47;
     utterance.rate = 0.96;
     utterance.pitch = 1;
 
+    // Keep reference alive to prevent Chrome GC from dropping onend
+    activeUtterance = utterance;
+    activeEngine = "browser";
+
     utterance.onstart = () => {
-      onStart?.();
+      if (token !== playbackToken) return;
+      started = true;
+      onStart?.({
+        engine: "browser",
+        voiceName: matchedVoice.name,
+        voiceLang: matchedVoice.lang || langMeta.bcp47,
+        language: langMeta.language,
+      });
     };
+
+    utterance.onpause = () => {
+      if (token !== playbackToken) return;
+      onPause?.();
+    };
+
+    utterance.onresume = () => {
+      if (token !== playbackToken) return;
+      onResume?.();
+    };
+
     utterance.onend = () => {
-      onEnd?.();
-      resolve({ spoken: true });
-    };
-    utterance.onerror = (event) => {
-      onEnd?.();
-      if (event?.error === "interrupted" || event?.error === "canceled") {
-        resolve({ spoken: false, reason: "STOPPED" });
+      if (token !== playbackToken) {
+        finish({ spoken: false, reason: "STOPPED" });
         return;
       }
-      onError?.(event);
-      resolve({
+      onEnd?.();
+      finish({
+        spoken: true,
+        engine: "browser",
+        voiceName: matchedVoice.name,
+        voiceLang: matchedVoice.lang || langMeta.bcp47,
+      });
+    };
+
+    utterance.onerror = (event) => {
+      if (
+        token !== playbackToken ||
+        event?.error === "interrupted" ||
+        event?.error === "canceled"
+      ) {
+        onEnd?.();
+        finish({ spoken: false, reason: "STOPPED" });
+        return;
+      }
+      finish({
         spoken: false,
-        reason: "TTS_ERROR",
-        message: "Could not play audio on this device. Please read the written answer above.",
+        reason: "BROWSER_TTS_FAILED",
+        started,
+        errorCode: event?.error || "unknown",
       });
     };
 
     window.speechSynthesis.speak(utterance);
   });
+}
+
+async function speakWithCloudTts(cleanText, langMeta, matchedVoice, token, callbacks) {
+  const { onStart, onPause, onResume, onEnd, onLoading } = callbacks;
+  const cacheKey = `${langMeta.code}::${cleanText}`;
+
+  let objectUrl = cloudAudioCache.get(cacheKey);
+  if (!objectUrl) {
+    onLoading?.(langMeta);
+    const controller = new AbortController();
+    activeAbortController = controller;
+
+    let response;
+    try {
+      response = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: cleanText,
+          languageCode: langMeta.code,
+        }),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (activeAbortController === controller) {
+        activeAbortController = null;
+      }
+      if (err?.name === "AbortError" || token !== playbackToken) {
+        return { spoken: false, reason: "STOPPED" };
+      }
+      return {
+        spoken: false,
+        reason: "CLOUD_TTS_NETWORK_ERROR",
+        message: matchedVoice
+          ? `Could not play ${langMeta.language} audio right now. The full response is available in text.`
+          : `No ${langMeta.language} voice is installed on this browser/device, and cloud speech synthesis could not be reached. The full response is available in text.`,
+      };
+    }
+
+    if (activeAbortController === controller) {
+      activeAbortController = null;
+    }
+
+    if (token !== playbackToken) {
+      return { spoken: false, reason: "STOPPED" };
+    }
+
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      const serverMsg = errData?.error ? ` (${errData.error})` : "";
+      return {
+        spoken: false,
+        reason: "CLOUD_TTS_FAILED",
+        message: matchedVoice
+          ? `Browser and cloud speech playback failed for ${langMeta.language}${serverMsg}. Please read the written response.`
+          : `No ${langMeta.language} voice is installed on this browser/device, and cloud TTS could not generate audio right now${serverMsg}. The full response is available in text.`,
+      };
+    }
+
+    const audioBlob = await response.blob();
+    if (!audioBlob || audioBlob.size === 0) {
+      return {
+        spoken: false,
+        reason: "EMPTY_AUDIO",
+        message: `No audio data was generated for ${langMeta.language}. Please read the written response.`,
+      };
+    }
+    objectUrl = URL.createObjectURL(audioBlob);
+    cloudAudioCache.set(cacheKey, objectUrl);
+  }
+
+  if (token !== playbackToken) {
+    return { spoken: false, reason: "STOPPED" };
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (activeAudio === audio) {
+        activeAudio = null;
+      }
+      if (activeEngine === "cloud") {
+        activeEngine = null;
+      }
+      resolve(result);
+    };
+
+    const audio = new Audio(objectUrl);
+    activeAudio = audio;
+    activeEngine = "cloud";
+
+    const fallbackNotice = matchedVoice
+      ? `Browser ${langMeta.language} voice was unavailable; playing generated ${langMeta.language} cloud speech.`
+      : `No ${langMeta.language} voice found on this browser/device; playing generated ${langMeta.language} cloud speech.`;
+
+    audio.onplay = () => {
+      if (token !== playbackToken) return;
+      onStart?.({
+        engine: "cloud",
+        voiceName: `Cloud ${langMeta.language} Voice`,
+        voiceLang: langMeta.bcp47,
+        language: langMeta.language,
+        notice: fallbackNotice,
+      });
+    };
+
+    audio.onpause = () => {
+      if (token !== playbackToken || audio.ended) return;
+      onPause?.();
+    };
+
+    audio.onended = () => {
+      if (token !== playbackToken) {
+        finish({ spoken: false, reason: "STOPPED" });
+        return;
+      }
+      onEnd?.();
+      finish({
+        spoken: true,
+        engine: "cloud",
+        voiceName: `Cloud ${langMeta.language} Voice`,
+        voiceLang: langMeta.bcp47,
+        notice: fallbackNotice,
+      });
+    };
+
+    audio.onerror = () => {
+      onEnd?.();
+      finish({
+        spoken: false,
+        reason: "AUDIO_PLAYBACK_ERROR",
+        message: `Could not play the generated ${langMeta.language} audio on this device. Please read the written response.`,
+      });
+    };
+
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch((err) => {
+        onEnd?.();
+        if (token !== playbackToken) {
+          finish({ spoken: false, reason: "STOPPED" });
+          return;
+        }
+        if (err?.name === "NotAllowedError") {
+          finish({
+            spoken: false,
+            reason: "AUTOPLAY_BLOCKED",
+            message: `${langMeta.language} audio is ready — tap Play to listen.`,
+          });
+          return;
+        }
+        finish({
+          spoken: false,
+          reason: "AUDIO_PLAYBACK_ERROR",
+          message: `Could not play ${langMeta.language} audio on this device. Please read the written response.`,
+        });
+      });
+    }
+  });
+}
+
+/**
+ * Speaks the final translated answer in its exact response language:
+ * 1. Checks browser/device SpeechSynthesis voices for a regional match.
+ * 2. If unavailable or if browser TTS fails, falls back to /api/tts cloud speech in the same language.
+ * 3. Never restricts output to English or pretends audio played when it could not be generated.
+ */
+export async function speakAnswer(
+  text,
+  responseLanguage,
+  { onStart, onPause, onResume, onEnd, onError, onLoading } = {}
+) {
+  const cleanText = prepareTextForTts(text);
+  if (!cleanText) {
+    return { spoken: false, reason: "EMPTY_TEXT" };
+  }
+
+  stopSpeaking();
+  const token = playbackToken;
+  const langMeta = resolveLanguageMeta(responseLanguage);
+
+  let matchedVoice = null;
+  if (isSpeechSynthesisSupported()) {
+    const voices = await loadVoices();
+    if (token !== playbackToken) {
+      return { spoken: false, reason: "STOPPED" };
+    }
+    matchedVoice = findMatchingVoice(voices, langMeta);
+
+    if (matchedVoice) {
+      const browserResult = await speakWithBrowserVoice(
+        cleanText,
+        langMeta,
+        matchedVoice,
+        token,
+        { onStart, onPause, onResume, onEnd }
+      );
+      if (browserResult.spoken || browserResult.reason === "STOPPED") {
+        return browserResult;
+      }
+    }
+  }
+
+  // Regional browser voice unavailable or failed -> try server-side TTS in the same response language
+  const cloudResult = await speakWithCloudTts(
+    cleanText,
+    langMeta,
+    matchedVoice,
+    token,
+    { onStart, onPause, onResume, onEnd, onLoading }
+  );
+
+  if (!cloudResult.spoken && cloudResult.reason !== "STOPPED") {
+    onEnd?.();
+    if (cloudResult.reason !== "AUTOPLAY_BLOCKED") {
+      onError?.(cloudResult);
+    }
+  }
+  return cloudResult;
 }
