@@ -1,0 +1,177 @@
+[
+  {
+    "id": "aadhaar-services",
+    "category": "Aadhaar Services",
+    "title": "Aadhaar General Services, Updates, and Status Check",
+    "keywords": [
+      "aadhaar", "aadhar", "uidai", "myaadhaar", "enrolment", "enrollment",
+      "update address", "download aadhaar", "e-aadhaar", "pvc card", "biometric",
+      "aadhaar status", "mobile number link", "vid", "virtual id"
+    ],
+    "intents": ["general_information", "application_process", "documents_required", "status_check"],
+    "content": "Aadhaar is issued by the Unique Identification Authority of India (UIDAI). Citizens can access online self-service options through the official myAadhaar portal, including downloading e-Aadhaar, checking enrolment or update status, ordering a PVC Aadhaar card, checking Aadhaar-bank seeding status, and locking or unlocking biometrics. For a new Aadhaar enrolment or biometric and mobile number updates, you must visit an authorised Aadhaar Seva Kendra or Enrolment Centre in person. Required supporting documents generally include valid Proof of Identity (PoI) and Proof of Address (PoA) as listed in UIDAI's official list of acceptable documents (such as Passport, Voter ID, Driving Licence, or Ration Card depending on the update type). Exact document lists and applicable service charges are published on the official UIDAI website and may change over time.",
+    "sourceName": "Unique Identification Authority of India (UIDAI) - myAadhaar",
+    "sourceUrl": "https://myaadhaar.uidai.gov.in/"
+  },
+  {
+    "id": "aadhaar-official-portal",
+    "category": "Aadhaar Services",
+    "title": "Checking Aadhaar Enrolment or Update Status",
+    "keywords": [
+      "aadhaar status", "update status", "enrolment status", "eid", "urn",
+      "srn", "check aadhaar", "track aadhaar", "uidai status"
+    ],
+    "intents": ["status_check", "application_process"],
+    "content": "To check your Aadhaar enrolment or update status: 1) Keep your Enrolment ID (EID), Update Request Number (URN), or Service Request Number (SRN) ready from your acknowledgement slip. 2) Visit the official myAadhaar portal at myaadhaar.uidai.gov.in or uidai.gov.in. 3) Select 'Check Enrolment & Update Status'. 4) Enter your EID/URN/SRN and the captcha shown on screen, then submit to view the current processing stage. Never share your OTP or full Aadhaar details on unofficial websites.",
+    "sourceName": "UIDAI Official Portal",
+    "sourceUrl": "https://uidai.gov.in/"
+  },
+  {
+    "id": "pan-card-apply",
+    "category": "PAN Card",
+    "title": "PAN Card Application Process and Documents",
+    "keywords": [
+      "pan", "pan card", "permanent account number", "apply pan", "new pan",
+      "form 49a", "nsdl", "protean", "utiitsl", "income tax", "e-pan", "instant pan"
+    ],
+    "intents": ["application_process", "documents_required", "general_information"],
+    "content": "A Permanent Account Number (PAN) is a 10-character alphanumeric identifier issued by the Income Tax Department of India. Indian citizens can apply for a new PAN card (Form 49A) online through the authorised portals Protean (formerly NSDL e-Gov) or UTIITSL, or obtain an Instant e-PAN using an Aadhaar number linked to an active mobile number via the Income Tax e-Filing portal. Typical documents required for a regular PAN application are: Proof of Identity, Proof of Address, and Proof of Date of Birth (Aadhaar, Passport, Voter ID, or Driving Licence are commonly accepted). Steps to apply online: 1) Visit the authorised Protean PAN portal or Income Tax e-Filing portal. 2) Choose Form 49A (for Indian citizens) and select individual category. 3) Enter personal details, contact details, and Aadhaar details if applicable. 4) Upload scanned photograph, signature, and supporting documents (or use Aadhaar e-KYC / e-Sign). 5) Pay the official application fee shown on the portal and save the 15-digit acknowledgement number to track your application. Check current fees directly on the official portal before paying.",
+    "sourceName": "Income Tax Department of India - e-Filing Portal",
+    "sourceUrl": "https://www.incometax.gov.in/iec/foportal/"
+  },
+  {
+    "id": "pan-status-protean",
+    "category": "PAN Card",
+    "title": "PAN Card Application Portal and Status Tracking",
+    "keywords": [
+      "pan status", "track pan", "acknowledgement number", "protean pan",
+      "nsdl pan", "pan correction", "reprint pan"
+    ],
+    "intents": ["status_check", "application_process"],
+    "content": "To track a PAN card application submitted via Protean (NSDL): 1) Visit the official Protean PAN services website (onlineservices.nsdl.com). 2) Select 'Track PAN Status'. 3) Choose Application Type as 'PAN - New / Change Request'. 4) Enter your 15-digit Acknowledgement Number and captcha, then submit to check dispatch or processing status. If you applied via UTIITSL or Instant e-PAN, track status on the respective portal where you submitted the request.",
+    "sourceName": "Protean (NSDL) Online PAN Services",
+    "sourceUrl": "https://www.onlineservices.nsdl.com/paam/endUserRegisterContact.html"
+  },
+  {
+    "id": "scholarships-nsp",
+    "category": "Government Scholarships",
+    "title": "Government Scholarships - National Scholarship Portal (NSP)",
+    "keywords": [
+      "scholarship", "scholarships", "nsp", "national scholarship portal",
+      "student", "tuition", "pre-matric", "post-matric", "merit", "karnataka",
+      "ssp", "state scholarship", "education aid", "fellowship"
+    ],
+    "intents": ["scholarship_enquiry", "application_process", "documents_required", "eligibility_enquiry", "status_check"],
+    "content": "The National Scholarship Portal (NSP) at scholarships.gov.in is the official Government of India single-window portal for Central Government, UGC, AICTE, and participating State Government scholarship schemes. Eligibility criteria (such as academic percentage, family income ceiling, category, and course level) and application deadlines vary by each individual scheme and academic year; always check the specific scheme guidelines on scholarships.gov.in or your state's official portal (for example, Karnataka students may also check the Karnataka State Scholarship Portal at ssp.karnataka.gov.in). General steps to apply on NSP: 1) Complete One-Time Registration (OTR) on scholarships.gov.in using Aadhaar or Aadhaar Enrolment ID and face/OTP authentication as required. 2) Log in with your OTR ID, browse eligible schemes, and fill the application form with personal, academic, and bank details. 3) Upload required scanned documents. 4) Submit the form and save the Application ID to track verification by your school/college and sanction status.",
+    "sourceName": "National Scholarship Portal (NSP) - Government of India",
+    "sourceUrl": "https://scholarships.gov.in/"
+  },
+  {
+    "id": "scholarship-documents",
+    "category": "Government Scholarships",
+    "title": "Common Documents Required for Government Scholarships",
+    "keywords": [
+      "scholarship documents", "documents for scholarship", "income certificate",
+      "caste certificate", "bonafide", "marksheet", "passbook", "domicile",
+      "karnataka scholarship", "ssp documents"
+    ],
+    "intents": ["documents_required", "scholarship_enquiry"],
+    "content": "While exact requirements depend on the specific Central or State scholarship scheme, applicants commonly need: 1) Aadhaar card (or Aadhaar Enrolment slip) for identity verification and DBT seeding. 2) Bank passbook or account details seeded with Aadhaar (Direct Benefit Transfer enabled). 3) Family Income Certificate issued by a competent revenue authority. 4) Caste or Category Certificate (if applying under SC, ST, OBC, or minority schemes). 5) Domicile or Residence Certificate (especially for state scholarships such as Karnataka SSP). 6) Previous academic year marksheet or qualifying examination certificate. 7) Current school/college admission receipt, fee receipt, and Bonafide Student Certificate signed by the institution. 8) Recent passport-size photograph. Always confirm the exact document checklist on the official scholarship portal before submitting.",
+    "sourceName": "National Scholarship Portal (NSP)",
+    "sourceUrl": "https://scholarships.gov.in/"
+  },
+  {
+    "id": "govt-digital-services",
+    "category": "Government Digital Services",
+    "title": "Official Indian Government Digital Services (India.gov, DigiLocker, UMANG)",
+    "keywords": [
+      "government service", "digital services", "digilocker", "umang",
+      "india.gov", "certificates", "ration card", "birth certificate",
+      "caste certificate", "income certificate", "citizen services", "e-governance"
+    ],
+    "intents": ["general_information", "application_process", "status_check"],
+    "content": "Citizens can access verified central and state government services online through three major official platforms: 1) National Government Services Portal (services.india.gov.in) - a central directory linking to official online services across states and departments (certificates, transport, pensions, welfare). 2) DigiLocker (digilocker.gov.in) - an official digital document wallet where you can fetch authentic electronic copies of Aadhaar, PAN, driving licence, vehicle RC, and school/board marksheets directly from issuing departments. 3) UMANG (web.umang.gov.in) - a unified portal and mobile app offering services such as EPFO, DigiLocker, utility bills, pensioner services, and state e-District services. Always verify that the website ends in .gov.in or .nic.in before entering personal information.",
+    "sourceName": "National Government Services Portal & DigiLocker",
+    "sourceUrl": "https://services.india.gov.in/"
+  },
+  {
+    "id": "digilocker-usage",
+    "category": "Government Digital Services",
+    "title": "Using DigiLocker for Digital Documents",
+    "keywords": [
+      "digilocker", "digital document", "download certificate", "marksheet",
+      "driving licence", "rc", "store documents"
+    ],
+    "intents": ["application_process", "general_information", "documents_required"],
+    "content": "DigiLocker allows Indian residents to store and retrieve official digital certificates that are legally valid under the Information Technology Act. To use DigiLocker: 1) Visit digilocker.gov.in or open the official DigiLocker app. 2) Sign up using your mobile number or Aadhaar number and verify via OTP. 3) Set a 6-digit security PIN. 4) Go to 'Search Documents', select the issuing department (such as UIDAI, Income Tax, CBSE/State Board, or Transport Department), enter the required document number, and fetch your digital record into 'Issued Documents'.",
+    "sourceName": "DigiLocker - Ministry of Electronics & IT",
+    "sourceUrl": "https://www.digilocker.gov.in/"
+  },
+  {
+    "id": "banking-basics-pmjdy",
+    "category": "Banking Basics",
+    "title": "Opening a Bank Account and Basic Savings (PMJDY & KYC)",
+    "keywords": [
+      "bank", "bank account", "open bank account", "savings account", "pmjdy",
+      "jan dhan", "zero balance", "kyc", "passbook", "rupay", "debit card", "branch"
+    ],
+    "intents": ["banking_guidance", "application_process", "documents_required", "eligibility_enquiry"],
+    "content": "To open a basic savings bank account in India, including a zero-balance Basic Savings Bank Deposit (BSBD) account under Pradhan Mantri Jan-Dhan Yojana (PMJDY), visit any scheduled commercial bank branch or authorised Bank Mitra (Business Correspondent) outlet. Under RBI KYC norms, you generally need: 1) Officially Valid Document (OVD) for identity and address — such as Aadhaar card, Passport, Voter ID, Driving Licence, or NREGA job card. 2) Passport-size photographs. 3) Filled account opening form (and PAN card, or Form 60 if you do not have a PAN). Under PMJDY, Indian residents can open a zero-balance account with no minimum balance requirement, receive a RuPay debit card, and enable Direct Benefit Transfer (DBT) for government subsidies and scholarships. Confirm exact branch procedures and minor-account rules directly with the bank.",
+    "sourceName": "Pradhan Mantri Jan-Dhan Yojana (PMJDY) - Dept. of Financial Services",
+    "sourceUrl": "https://pmjdy.gov.in/"
+  },
+  {
+    "id": "banking-upi-safety",
+    "category": "Banking Basics",
+    "title": "UPI Digital Payments and Banking Safety",
+    "keywords": [
+      "upi", "bhim", "digital payment", "transfer money", "bank fraud",
+      "otp", "pin", "scam", "atm", "rbi", "safe banking"
+    ],
+    "intents": ["banking_guidance", "general_information"],
+    "content": "Unified Payments Interface (UPI) lets you send and receive money instantly between bank accounts using a mobile phone and a UPI PIN (for example via the official BHIM app or your bank's official app). Important safety rules advised by the Reserve Bank of India (RBI) and NPCI: 1) You NEVER need to enter your UPI PIN to RECEIVE money — a UPI PIN is only required to SEND money or check balance. 2) Never share your OTP, ATM/Debit card CVV, or UPI PIN with anyone, even if a caller claims to be from a bank or government office. 3) Do not click unknown links asking for KYC updates; update KYC only at your bank branch or official bank app. 4) If you experience unauthorised transactions or cyber fraud, immediately call your bank's helpline and report on the National Cyber Crime helpline 1930 or cybercrime.gov.in.",
+    "sourceName": "Reserve Bank of India (RBI) & BHIM UPI",
+    "sourceUrl": "https://www.rbi.org.in/"
+  },
+  {
+    "id": "digital-literacy",
+    "category": "Digital Literacy",
+    "title": "Digital Literacy and Safe Internet Practices",
+    "keywords": [
+      "digital literacy", "learn computer", "pmgdisha", "internet safety",
+      "password", "cyber", "phishing", "online safety", "smartphone", "email"
+    ],
+    "intents": ["general_information", "application_process"],
+    "content": "Digital literacy means having the basic skills to use a smartphone or computer safely to access information, communicate, and use online public services. Under India's PMGDISHA (Pradhan Mantri Gramin Digital Saksharta Abhiyaan), rural citizens have been trained in operating digital devices, sending emails, using digital payments, and accessing e-Governance services. Essential safe practices for everyone: 1) Check website addresses carefully — genuine Indian government sites typically end with .gov.in or .nic.in and start with https://. 2) Use strong, private passwords and never share OTPs or PINs. 3) Avoid downloading unknown apps or APK files sent via messaging apps. 4) Always log out after using a shared or cyber-cafe computer. For cyber fraud or online harassment help, visit cybercrime.gov.in or dial 1930.",
+    "sourceName": "National Cyber Crime Reporting Portal & PMGDISHA",
+    "sourceUrl": "https://cybercrime.gov.in/"
+  },
+  {
+    "id": "online-application-procedures",
+    "category": "Online Application Procedures",
+    "title": "General Step-by-Step Guide for Online Government Applications",
+    "keywords": [
+      "online application", "apply online", "how to apply", "check status",
+      "application status", "form", "acknowledgement", "upload document",
+      "portal", "registration", "track application"
+    ],
+    "intents": ["application_process", "status_check", "general_information"],
+    "content": "Most Indian government online applications follow a similar 6-step process: 1) Verify the official website (check for .gov.in or .nic.in and https://). 2) Keep documents ready in advance (identity proof, address proof, photo, signature, and scheme-specific certificates scanned clearly in supported PDF/JPG size). 3) Complete registration using your active mobile number and OTP. 4) Fill in your name, date of birth, and address exactly as printed on your Aadhaar or official ID to avoid rejection. 5) Preview the entire form carefully before clicking Final Submit, and pay any official fee only through the portal's built-in payment gateway. 6) Download or note down your Application Reference / Acknowledgement Number — you will need this number on the same portal's 'Track Application Status' page to monitor approval or corrections.",
+    "sourceName": "National Government Services Portal",
+    "sourceUrl": "https://services.india.gov.in/"
+  },
+  {
+    "id": "common-document-requirements",
+    "category": "Common Document Requirements",
+    "title": "Common Documents Used Across Government and Banking Services",
+    "keywords": [
+      "documents required", "document", "id proof", "address proof",
+      "identity proof", "certificate", "kyc documents", "dob proof",
+      "passport photo", "ration card", "voter id"
+    ],
+    "intents": ["documents_required", "general_information"],
+    "content": "Most public welfare, scholarship, PAN, Aadhaar, and banking services ask for documents across these standard categories: 1) Proof of Identity (PoI): Aadhaar card, Passport, Voter ID (EPIC), Driving Licence, or PAN card. 2) Proof of Address (PoA): Aadhaar card, Passport, Voter ID, Ration Card, or recent utility bill/bank statement (where permitted). 3) Proof of Date of Birth: Birth Certificate, Class 10 / SSLC Certificate, Passport, or Aadhaar/PAN (depending on the specific agency's rules). 4) Financial & Category Certificates (for welfare/scholarships): Income Certificate, Caste/Category Certificate, Domicile Certificate (issued via state e-District / Nadakacheri / Seva Sindhu portals), and an Aadhaar-seeded Bank Passbook. 5) Recent passport-size photographs and an active mobile number for OTP verification. Exact accepted documents vary by department, so always check the official portal checklist.",
+    "sourceName": "National Government Services Portal & UIDAI",
+    "sourceUrl": "https://services.india.gov.in/"
+  }
+]
